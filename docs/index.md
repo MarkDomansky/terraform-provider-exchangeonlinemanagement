@@ -185,10 +185,12 @@ provider "exo" {}
 
 The underlying engine also provides built-in attributes on every provider it
 builds — `startup_script`, `shutdown_script`, `timeout`, generic connection
-arguments (`server`, `username`, `password`, `cert_thumbprint`,
-`provider_data`, `sensitive_provider_data`) and remote-session arguments
-(`session_type` and friends). This provider does not use them; prefer the
-attributes above. See the
+arguments (`server`, `username`, `password`, `provider_data`,
+`sensitive_provider_data`) and remote-session arguments (`session_type` and
+friends). This provider does not use them; prefer the attributes above. (The
+engine's generic `certificate_thumbprint`, `certificate_path` and
+`certificate_password` are replaced by this provider's own attributes of the
+same names.) See the
 [engine's documentation](https://github.com/markdomansky/terraform-provider-powershell)
 for their semantics.
 
