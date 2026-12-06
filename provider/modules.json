@@ -1,0 +1,8 @@
+{
+  "modules": [
+    {
+      "name": "ExchangeOnlineManagement",
+      "version": "3.10.1"
+    }
+  ]
+}

@@ -69,6 +69,20 @@ Also:
   machine, and `Get-Command` will auto-load it. The "module is not installed"
   test therefore runs in a child `pwsh` with a scrubbed `PSModulePath`.
 
+## Module version: pin vs. floor
+
+Two different numbers, deliberately kept apart:
+
+| What | Where | Changed by |
+|---|---|---|
+| **Pin**: the `ExchangeOnlineManagement` version CI installs and tests against | `provider/modules.json` | The Dependency Updates workflow (`deps-update` PR, bundled with any engine bump) |
+| **Floor**: the oldest version the provider accepts at runtime (`3.0.0`) | `Import-Module -MinimumVersion` in `provider/scripts/startup.ps1`, its error message, and `docs/guides/installing-the-module.md` | Hand only |
+
+Raise the floor only when the provider truly needs a newer module, or when an
+older one is unsafe to run. Change all three places together, as a commit
+pushed onto the open `deps-update` PR so it ships in the same release. The
+workflow never force-pushes over hand-made commits.
+
 ## Local development
 
 `go.work` in this repo (gitignored) points at the engine checkout at

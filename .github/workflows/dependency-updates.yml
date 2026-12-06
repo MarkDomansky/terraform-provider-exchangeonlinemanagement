@@ -1,0 +1,230 @@
+# MANAGED FILE - do not edit in your fork.
+#
+# Dependency updates: ONE pull request that brings every upstream dependency
+# current at once, so a single release ships them together - never a run of
+# releases that are each only partly up to date.
+#
+# - Engine (terraform-provider-powershell): provider/settings.tfps.json's exact
+#   "engine_version" pin moves to the newest engine release on the same
+#   channel (a -beta.N pin follows prereleases and graduates to GA; a GA pin
+#   follows GA only). "latest" re-resolves at every build and is left alone.
+#   The engine's pshost sidecar - PowerShell and the .NET runtime - ships
+#   inside every release zip of this provider, so this is how upstream fixes
+#   reach practitioners.
+# - PowerShell modules: the "version" pins in provider/modules.json move to the
+#   newest PowerShell Gallery version. test.yml installs exactly these
+#   versions (.template/build/Install-ProviderModules.ps1), so the PR's checks
+#   are a real test of the new module.
+#
+# Runs daily, on a `repository_dispatch` of type `engine-released` (so an
+# engine release can trigger it immediately), and on demand. Every update
+# goes on one fixed `deps-update` branch, force-pushed each run and PR'd into
+# `beta` (or the default branch): a newer engine or module that arrives before
+# the PR merges AMENDS the open PR rather than opening another one. The PR
+# title is a `fix(deps):` commit, so squash-merging it cuts a release.
+#
+# Commits pushed to `deps-update` by hand (for example raising startup.ps1's
+# runtime minimum to match a module bump) are never overwritten: the run then
+# leaves the branch alone and comments on the PR when there is something newer.
+#
+# Setup notes - the same two as template-sync.yml:
+# - Repo Settings -> Actions -> General -> "Allow GitHub Actions to create and
+#   approve pull requests" must be enabled.
+# - PRs opened with the default GITHUB_TOKEN do not trigger CI. The
+#   TFPS_TEMPLATE_SYNC_TOKEN secret, when present, is used instead so the PR's
+#   checks run on their own (this workflow needs only its contents and
+#   pull-requests permissions). Without it, close and reopen the PR to run CI.
+# Full guide: .template/docs/dependency-updates.md
+#
+# TO DISABLE: delete this file, or disable the workflow in the repo's Actions
+# tab (Actions -> Dependency Updates -> "..." -> Disable workflow).
+name: Dependency Updates
+on:
+  schedule:
+    - cron: '37 6 * * *' # daily
+  repository_dispatch:
+    types: [engine-released]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+# Two runs racing on the same branch would force-push over each other.
+concurrency:
+  group: dependency-updates
+  cancel-in-progress: false
+
+env:
+  TEMPLATE_REPO: MarkDomansky/TEMPLATE-terraform-provider-YOURPROVIDER
+  BRANCH: deps-update
+
+jobs:
+  update:
+    name: Update engine and PowerShell modules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.TFPS_TEMPLATE_SYNC_TOKEN || secrets.GITHUB_TOKEN }}
+
+      # Only the template repo edits go.mod (to keep its require line equal to
+      # its own pin), but `go` must match go.mod's toolchain line either way.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Check for updates / open PR
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.TFPS_TEMPLATE_SYNC_TOKEN || secrets.GITHUB_TOKEN }}
+          HAS_PAT: ${{ secrets.TFPS_TEMPLATE_SYNC_TOKEN != '' }}
+          IS_TEMPLATE: ${{ github.repository == env.TEMPLATE_REPO }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bot = 'github-actions[bot]@users.noreply.github.com'
+          git config user.name  'github-actions[bot]'
+          git config user.email $bot
+          $branch = $env:BRANCH
+
+          # PRs target beta (the day-to-day line) when it exists.
+          $target = if (git ls-remote --heads origin beta) { 'beta' }
+                    else { [string](gh repo view --json defaultBranchRef --jq .defaultBranchRef.name) }
+          git switch $target
+
+          $results = @(./.template/build/Update-Dependencies.ps1 -SyncGoMod:($env:IS_TEMPLATE -eq 'true'))
+          Write-Host ($results | Format-Table Kind, Name, Current, Latest, Status -AutoSize | Out-String)
+          $updated = @($results | Where-Object Status -eq 'updated')
+
+          $existingPr = gh pr list --head $branch --base $target --state open `
+              --json number --jq '.[].number' | Select-Object -First 1
+          $branchExists = [bool](git ls-remote --heads origin $branch)
+          if ($branchExists) { git fetch -q origin $branch }
+
+          # Hand-made commits on the PR branch. Merge commits (GitHub's "Update
+          # branch" button) do not count - they carry no edits of their own.
+          $manual = @()
+          if ($existingPr -and $branchExists) {
+            $manual = @(git log --no-merges --format='%h %ae %s' "$target..origin/$branch" |
+              Where-Object { $_ -notmatch " $([regex]::Escape($bot)) " })
+          }
+
+          # ------------------------- nothing to do -------------------------
+          if (-not $updated) {
+            Write-Host "::notice::Engine and PowerShell modules on $target are current."
+            if ($existingPr -and -not $manual) {
+              gh pr close $existingPr --delete-branch `
+                --comment "Superseded: ``$target`` already has these versions or newer."
+            }
+            return
+          }
+
+          # -------------------------- title / body --------------------------
+          $phrases = foreach ($u in $updated) {
+            if ($u.Kind -eq 'engine') { "engine to v$($u.Latest)" } else { "$($u.Name) to $($u.Latest)" }
+          }
+          $phrases = @($phrases)
+          $joined = if ($phrases.Count -le 2) { $phrases -join ' and ' }
+                    else { ($phrases[0..($phrases.Count - 2)] -join ', ') + ' and ' + $phrases[-1] }
+          $title = "fix(deps): bump $joined"
+          if ($title.Length -gt 100) {
+            $mods = @($updated | Where-Object Kind -eq 'module').Count
+            $parts = @()
+            if ($updated | Where-Object Kind -eq 'engine') { $parts += 'engine' }
+            if ($mods) { $parts += "$mods PowerShell module$(if ($mods -gt 1) { 's' })" }
+            $title = "fix(deps): bump $($parts -join ' and ')"
+          }
+
+          $rows = foreach ($r in $results) {
+            $to = if ($r.Url -and $r.Latest) { "[$($r.Latest)]($($r.Url))" } else { $r.Latest }
+            $from = if ($r.Current) { $r.Current } else { '-' }
+            $state = switch ($r.Status) { 'updated' { '**updated**' } 'skipped' { 'skipped ("latest")' } default { $r.Status } }
+            "| $($r.Kind) | ``$($r.Name)`` | $from | $to | $state |"
+          }
+          $modulesUpdated = [bool]($updated | Where-Object Kind -eq 'module')
+          $moduleNote = if ($modulesUpdated) { @"
+
+          > [!IMPORTANT]
+          > Module pins are what CI installs and tests against - practitioners install the
+          > module themselves, so this release does not upgrade it for them. If the new
+          > version fixes something nobody should run without, also raise the runtime
+          > minimum in ``provider/scripts/startup.ps1`` (and its docs) by pushing a commit
+          > to this branch. Hand-made commits here are never overwritten.
+          "@ } else { '' }
+          $ciNote = if ($env:HAS_PAT -ne 'true') { @"
+
+          > [!NOTE]
+          > No CI checks run on this PR automatically (GitHub ignores events created with
+          > the default ``GITHUB_TOKEN``). **Close and reopen this PR** to trigger them. A
+          > ``TFPS_TEMPLATE_SYNC_TOKEN`` secret makes future dependency PRs trigger CI on
+          > their own.
+          "@ } else { '' }
+          $body = @"
+          Brings this provider's upstream dependencies current in one change, so one
+          release ships all of them.
+
+          | Kind | Dependency | From | To | Status |
+          |---|---|---|---|---|
+          $($rows -join "`n")
+          $moduleNote$ciNote
+          Squash-merge into ``$target``: the ``fix(deps):`` title cuts a release. Until then,
+          each daily run refreshes this PR with anything newer instead of opening another.
+          "@
+
+          # ---------------- branch has hand-made commits: hands off ----------------
+          if ($manual) {
+            # Comment once per distinct set of newer versions, not every day.
+            $marker = "<!-- deps-update: $(($updated | ForEach-Object { "$($_.Name)@$($_.Latest)" }) -join ',') -->"
+            # Does the branch already carry exactly these pins?
+            $branchHas = $true
+            foreach ($f in 'provider/settings.tfps.json', 'provider/modules.json', 'go.mod') {
+              if (-not (Test-Path $f)) { continue }
+              git diff --quiet "origin/$branch" -- $f
+              if ($LASTEXITCODE -ne 0) { $branchHas = $false }
+            }
+            $commented = (gh pr view $existingPr --json comments --jq '.comments[].body' | Out-String).Contains($marker)
+            if ($branchHas -or $commented) {
+              Write-Host "::notice::PR #$existingPr has hand-made commits and already covers these versions (or was told about them)."
+              return
+            }
+            Write-Host "::warning::PR #$existingPr has hand-made commits, so it was not refreshed: $($phrases -join ', ')."
+            gh pr comment $existingPr --body @"
+          $marker
+          Newer versions are available - $($phrases -join ', ') - but this branch has commits that were not made by
+          the Dependency Updates workflow, so it was left untouched:
+
+          ``````
+          $($manual -join "`n")
+          ``````
+
+          Either apply the bumps here yourself (``./.template/build/Update-Dependencies.ps1``), or merge or
+          close this PR and the next run opens a fresh one.
+          "@
+            return
+          }
+
+          # --------------------------- push + PR ---------------------------
+          git switch -C $branch
+          $paths = @('provider/settings.tfps.json', 'provider/modules.json', 'go.mod') | Where-Object { Test-Path $_ }
+          git add -- $paths
+          git commit -q -m $title
+          if ($LASTEXITCODE -ne 0) { throw 'git commit failed' }
+
+          # Same tree as the open PR's branch = same base, same bumps: pushing
+          # again would only re-run CI for nothing.
+          $sameTree = $branchExists -and
+            ((git rev-parse 'HEAD^{tree}') -eq (git rev-parse "origin/$branch^{tree}"))
+          if (-not $sameTree) {
+            git push -f origin $branch
+            if ($LASTEXITCODE -ne 0) { throw 'git push failed' }
+          }
+
+          if ($existingPr) {
+            gh pr edit $existingPr --title $title --body $body
+            Write-Host "::notice::$(if ($sameTree) { 'PR already current' } else { 'Refreshed' }) #$existingPr - $title"
+          }
+          else {
+            gh pr create --base $target --head $branch --title $title --body $body
+          }
