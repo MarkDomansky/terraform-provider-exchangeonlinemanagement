@@ -113,12 +113,17 @@ gh workflow run 'Dependency Updates'
 The setup is the same as for `template-sync.yml`:
 
 - **Settings → Actions → General → "Allow GitHub Actions to create and approve
-  pull requests"** must be on.
+  pull requests"** should be on. If it is off and there is no token (below),
+  the run still pushes `deps-update`, but GitHub refuses to let it open the PR.
+  The run then opens, or refreshes, a **"Dependency updates available"
+  issue** instead. The issue has the same version table and a one-click link
+  that opens the PR from the branch. A PR you open yourself runs CI normally.
+  The issue closes itself once a PR is open or nothing is outdated any more.
 - **`TFPS_TEMPLATE_SYNC_TOKEN`** (recommended): PRs opened with the default
   `GITHUB_TOKEN` do not trigger CI, and an untested dependency PR defeats the
   purpose. When the secret exists the workflow uses it, and the PR's checks run
-  on their own. This workflow needs only the token's contents and
-  pull-requests permissions. Without the secret, close and reopen the PR to
+  on their own. This workflow needs only the token's contents,
+  pull-requests and issues permissions. Without the secret, close and reopen the PR to
   start CI.
 
 GitHub disables scheduled workflows in public repos after 60 days without
@@ -126,8 +131,15 @@ activity. If that happens, re-enable the workflow in the Actions tab.
 
 ## Triggering on an engine release
 
-The daily schedule picks up a new engine within a day. To react immediately,
-send a dispatch to the provider repo after the engine publishes:
+The daily schedule picks up a new engine within a day. The engine's release
+workflow also sends an `engine-released` dispatch to every repo listed in its
+[`.github/dependents.txt`](https://github.com/markdomansky/terraform-provider-powershell/blob/beta/.github/dependents.txt),
+so those repos get their PR within minutes. GitHub delivers the dispatch only
+to the workflow file on your **default branch**: if new work lands on `beta`
+and the default is `main`, the workflow runs only after `beta` has been merged
+into `main` at least once. That merge is also what the daily schedule needs.
+
+To trigger a run by hand from anywhere else, send the same dispatch:
 
 ```
 gh api repos/OWNER/terraform-provider-NAME/dispatches -f event_type=engine-released

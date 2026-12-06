@@ -42,5 +42,13 @@ environment quirks — belongs in `REPO-NOTES.md`, which the sync never touches.
 
 The terraform-provider-powershell engine version is resolved at build time by
 `.template/build/Update-Engine.ps1` from `provider/settings.tfps.json` (`"latest"` GA or an
-exact pin). go.mod's require line is a baseline, not the truth — do not bump
-it by hand; change `engine_version` instead.
+exact pin). go.mod is a managed file: never edit its require line — template
+syncs overwrite it, and builds re-resolve it anyway. To change the engine,
+change `engine_version`.
+
+PowerShell modules the scripts call are pinned in `provider/modules.json`
+(the versions CI installs and tests against — not the runtime minimum, which
+the provider's own scripts enforce). The Dependency Updates workflow bumps the
+engine pin and the module pins together in one `fix(deps):` PR on the
+`deps-update` branch; prefer merging that PR to bumping pins by hand.
+`.template/docs/dependency-updates.md` has the details.
