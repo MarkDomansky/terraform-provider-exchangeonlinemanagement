@@ -29,11 +29,17 @@
 #
 # Setup notes - the same two as template-sync.yml:
 # - Repo Settings -> Actions -> General -> "Allow GitHub Actions to create and
-#   approve pull requests" must be enabled.
+#   approve pull requests" should be enabled. When it is not (and there is no
+#   TFPS_TEMPLATE_SYNC_TOKEN), the branch is still pushed, but GitHub refuses
+#   the PR: the run then opens - or refreshes - a "Dependency updates
+#   available" ISSUE with the same changes and a one-click link to open the PR
+#   by hand. That issue closes itself once a PR is opened or nothing is
+#   outdated any more.
 # - PRs opened with the default GITHUB_TOKEN do not trigger CI. The
 #   TFPS_TEMPLATE_SYNC_TOKEN secret, when present, is used instead so the PR's
-#   checks run on their own (this workflow needs only its contents and
-#   pull-requests permissions). Without it, close and reopen the PR to run CI.
+#   checks run on their own (this workflow needs only its contents,
+#   pull-requests and issues permissions). Without it, close and reopen the PR
+#   to run CI.
 # Full guide: .template/docs/dependency-updates.md
 #
 # TO DISABLE: delete this file, or disable the workflow in the repo's Actions
@@ -49,6 +55,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  issues: write # fallback issue when PR creation is not permitted
 
 # Two runs racing on the same branch would force-push over each other.
 concurrency:
@@ -100,6 +107,12 @@ jobs:
 
           $existingPr = gh pr list --head $branch --base $target --state open `
               --json number --jq '.[].number' | Select-Object -First 1
+
+          # Fallback issue, used only when GitHub refuses to let this run open
+          # the PR (see the setup notes at the top of this file).
+          $issueTitle = 'Dependency updates available'
+          $existingIssue = gh issue list --state open --search "`"$issueTitle`" in:title" `
+              --json number,title --jq ".[] | select(.title == `"$issueTitle`") | .number" | Select-Object -First 1
           $branchExists = [bool](git ls-remote --heads origin $branch)
           if ($branchExists) { git fetch -q origin $branch }
 
@@ -117,6 +130,9 @@ jobs:
             if ($existingPr -and -not $manual) {
               gh pr close $existingPr --delete-branch `
                 --comment "Superseded: ``$target`` already has these versions or newer."
+            }
+            if ($existingIssue) {
+              gh issue close $existingIssue --comment "Resolved: ``$target`` already has these versions or newer."
             }
             return
           }
@@ -223,8 +239,71 @@ jobs:
 
           if ($existingPr) {
             gh pr edit $existingPr --title $title --body $body
+            if ($LASTEXITCODE -ne 0) { throw "gh pr edit #$existingPr failed" }
             Write-Host "::notice::$(if ($sameTree) { 'PR already current' } else { 'Refreshed' }) #$existingPr - $title"
+            if ($existingIssue) {
+              gh issue close $existingIssue --comment "Dependency PR is open: #$existingPr"
+            }
+            return
+          }
+
+          $prOut = (gh pr create --base $target --head $branch --title $title --body $body 2>&1 | Out-String).Trim()
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "::notice::Opened $prOut - $title"
+            if ($existingIssue) {
+              gh issue close $existingIssue --comment "Dependency PR opened: $prOut"
+            }
+            return
+          }
+          if ($prOut -notmatch 'not permitted to create or approve pull requests') {
+            throw "gh pr create failed: $prOut"
+          }
+
+          # ------------- PR creation not permitted: issue instead -------------
+          # The branch is already pushed, so the issue can link straight to a
+          # ready-made PR. A PR opened from that link by a person also runs CI,
+          # which a GITHUB_TOKEN-created PR would not.
+          $repo = $env:GITHUB_REPOSITORY
+          $compare = "$env:GITHUB_SERVER_URL/$repo/compare/$target...$($branch)?expand=1"
+          Write-Host "::warning::GitHub Actions may not create pull requests in this repo - recording the updates in an issue instead. Enable Settings -> Actions -> General -> 'Allow GitHub Actions to create and approve pull requests', or add a TFPS_TEMPLATE_SYNC_TOKEN secret."
+          $issueBody = @"
+          **$title**
+
+          Newer versions of this provider's dependencies are available, and the
+          ``$branch`` branch already carries the bumps - but GitHub Actions is not
+          allowed to open pull requests in this repo, so no PR was created.
+
+          ### Open the PR
+          **[Open the pull request from ``$branch`` into ``$target``]($compare)**, and use
+          ``$title`` as its title (it is the release knob: squash-merging it cuts a release).
+          A PR opened by you runs CI normally.
+
+          | Kind | Dependency | From | To | Status |
+          |---|---|---|---|---|
+          $($rows -join "`n")
+          $moduleNote
+          ### Let future runs open the PR themselves
+          Either is enough:
+
+          - **Settings -> Actions -> General -> Workflow permissions ->** tick
+            **"Allow GitHub Actions to create and approve pull requests"**. PRs it opens
+            do not trigger CI on their own: close and reopen them to run checks.
+          - Or add a ``TFPS_TEMPLATE_SYNC_TOKEN`` secret (fine-grained PAT with contents,
+            pull-requests and issues write on this repo). PRs are then opened under that
+            identity and run CI on their own.
+
+          See ``.template/docs/dependency-updates.md``. Each run refreshes this issue and
+          the branch; the issue closes itself once a PR is open or nothing is outdated.
+          "@
+          if ($existingIssue) {
+            gh issue edit $existingIssue --body $issueBody
+            if ($LASTEXITCODE -ne 0) { throw "gh issue edit #$existingIssue failed" }
+            if (-not $sameTree) {
+              gh issue comment $existingIssue --body "Refreshed: $title"
+            }
+            Write-Host "::notice::Updated issue #$existingIssue - $title"
           }
           else {
-            gh pr create --base $target --head $branch --title $title --body $body
+            gh issue create --title $issueTitle --body $issueBody
+            if ($LASTEXITCODE -ne 0) { throw 'gh issue create failed' }
           }

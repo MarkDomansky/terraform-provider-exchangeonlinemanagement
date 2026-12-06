@@ -58,12 +58,12 @@ carrying a `MANAGED FILE` header.
 
 | Path | Owner | Notes |
 |---|---|---|
-| `provider/**` | **You** | Identity, schemas, scripts, unit tests. The sample `example_file` folders get deleted before you publish. |
-| `docs/**` | **You** | Terraform Registry docs; synced to the repo wiki from `main`. Exception: `docs/guides/writing-resources.md` is managed — the registry publishes it from here. |
+| `provider/**` | **You** | Identity, schemas, scripts, unit tests, PowerShell module pins (`modules.json`). The sample `example_file` folders get deleted before you publish. |
+| `docs/**` | **You** | Terraform Registry docs; synced to the repo wiki from `main`. Exception: `docs/guides/writing-resources.md` is managed — the registry publishes it from here. `docs/guides/template-sync.md` ships with a new copy but is *not* managed: keep it or delete it, syncs never restore it. |
 | `examples/**` | **You** | Sample .tf configs. |
 | `tests/e2e/**` | **You** | E2E Pester suites (sample included). |
 | `.template/**` | Managed | Build scripts, test harnesses, release configs, wiki-sync script. |
-| `.github/workflows/*` | Managed | GitHub requires this path; CI/release/wiki-sync/template-sync. |
+| `.github/workflows/*` | Managed | GitHub requires this path; CI/release/wiki-sync/template-sync/dependency-updates. |
 | `main.go`, `go.mod`, `main_test.go` | Managed | The entire Go surface (~50 lines); module root + `go:embed all:provider` pin them here. |
 | `.releaserc.cjs` | Managed | 3-line discovery shim; the real config is `.template/release/releaserc.cjs`. |
 | `.gitignore`, `LICENSE`, `README.md`, `SETUP.md`, `CLAUDE.md` | Managed | Root-level by convention/tooling. For fork-specific ignores, add a `.gitignore` in a subdirectory. |
@@ -74,7 +74,13 @@ copies the managed file set over and opens a PR with whatever changed (no
 shared git history needed, so "Use this template" copies sync too). Don't
 edit managed files; if one blocks you, open an issue on the template instead.
 
-## Engine updates
+Workflow files are the one thing a sync cannot push on its own — GitHub
+forbids that to the default token. It still *detects* the drift and warns
+about it on the run, in the PR, and in the tracking issue; a
+`TFPS_TEMPLATE_SYNC_TOKEN` secret makes it apply them instead. See
+[docs/guides/template-sync.md](docs/guides/template-sync.md).
+
+## Engine and module updates
 
 The engine is a build-time dependency: `provider/settings.tfps.json` says
 `"engine_version": "latest"` (newest GA release, resolved at every build) or
@@ -85,13 +91,16 @@ committed to your repo, and every release zip of *your* provider carries its
 own sidecar copy — fully self-contained, isolated per provider instance at
 runtime (provider aliases give you multiple sidecars/sessions).
 
+PowerShell modules your scripts call are pinned in `provider/modules.json`
+(the versions CI installs and tests against). The daily **Dependency Updates**
+workflow moves an exact engine pin and every module pin forward together, in
+**one** `fix(deps):` PR, so a single release brings the provider current on all
+of them. See [.template/docs/dependency-updates.md](.template/docs/dependency-updates.md).
+
 ## Requirements
 
-- **Runtime** (practitioners): Terraform >= 1.0, plus the
-  `ExchangeOnlineManagement` PowerShell module, **major version 3** (3.0.0 or
-  later, below 4.0), installed on the machine running `terraform`. The bundled
-  sidecar embeds PowerShell 7 and the .NET runtime, but not the Exchange
-  module — see [Installing the PowerShell module](docs/guides/installing-the-module.md).
+- **Runtime** (practitioners): Terraform >= 1.0. Nothing else — the bundled
+  sidecar embeds PowerShell 7 and the .NET runtime.
 - **Building/testing** (you): Go >= 1.21, PowerShell 7+, Pester >= 5,
   Terraform (for E2E). No .NET SDK needed — sidecars are downloaded, not built.
 

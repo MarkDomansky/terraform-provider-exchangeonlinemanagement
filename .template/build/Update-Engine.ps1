@@ -6,8 +6,10 @@
 #                                            "0.4.2"   -> that exact version
 #                                            "0.5.0-beta.3" -> exact prerelease
 #
-# go.mod in git is only a last-known-good baseline; CI and Build-Provider.ps1
-# run this first so every build compiles against the resolved version, and
+# go.mod's require line in git never decides what is compiled: CI and
+# Build-Provider.ps1 run this first so every build compiles against the
+# resolved version (the template repo keeps the line equal to its own
+# engine_version pin for IDEs and plain `go` commands; forks never edit it), and
 # Get-EngineSidecars.ps1 then reads the same version back from go.mod - the Go
 # code and the pshost sidecar binaries can never diverge within one build.
 #Requires -Version 7
@@ -24,8 +26,11 @@ $engineModule = 'github.com/markdomansky/terraform-provider-powershell'
 $settings = Get-Content (Join-Path $repoRoot 'provider/settings.tfps.json') -Raw | ConvertFrom-Json
 $version = if ($EngineVersion) { $EngineVersion } elseif ($settings.engine_version) { $settings.engine_version } else { 'latest' }
 
-if ($env:GOWORK -or (go env GOWORK)) {
-    Write-Host "[update-engine] go workspace active ($(go env GOWORK)) - the workspace's engine checkout wins; not touching go.mod."
+# `go env GOWORK` reflects both a go.work found up the tree and the GOWORK
+# variable; GOWORK=off reports "off", which means NO workspace.
+$goWork = go env GOWORK
+if ($goWork -and $goWork -ne 'off') {
+    Write-Host "[update-engine] go workspace active ($goWork) - the workspace's engine checkout wins; not touching go.mod."
     return
 }
 

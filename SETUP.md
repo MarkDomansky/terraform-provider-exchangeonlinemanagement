@@ -141,10 +141,17 @@ manifest); future releases appear automatically.
 
 ## 10. Stay current
 
-- **Engine**: with `"engine_version": "latest"` every build picks up the
-  newest GA engine automatically; pin an exact version in
-  `provider/settings.tfps.json` when you need stability (or a specific
-  `-beta.N` prerelease).
+- **Engine and PowerShell modules**: pin an exact `engine_version` in
+  `provider/settings.tfps.json` (a `-beta.N` prerelease or a GA) and list the
+  modules your scripts call, at the version you test against, in
+  `provider/modules.json`. The daily **Dependency Updates** workflow moves all
+  of those pins forward in **one** `fix(deps):` PR into `beta` — merging it
+  cuts a release that is current on the engine (whose sidecar ships in your
+  zips) and the modules at once, and CI tests the PR against the new module
+  versions. With `"engine_version": "latest"` every build picks up the newest
+  GA engine instead, and the workflow leaves the engine alone. Same one-time
+  settings as the template sync below. Details:
+  `.template/docs/dependency-updates.md`.
 - **Template**: `template-sync.yml` checks on the 1st of each month whether
   the template has managed-file changes this repo lacks. If so, it opens
   (or refreshes) a **"Template updates available" issue** listing the
@@ -156,10 +163,15 @@ manifest); future releases appear automatically.
   sync PR is force-pushed and updated by the next manual run, never
   duplicated. Squash-merge it like any other PR. Two one-time settings:
   enable "Allow GitHub Actions to create and approve pull requests"
-  (Settings → Actions → General), and optionally add a `TEMPLATE_SYNC_TOKEN`
-  secret (PAT with contents + workflows + pull-requests write) so syncs can
-  update `.github/workflows/**` and trigger CI on the PR — without it,
-  workflow changes are only reported in the PR body. Sync PRs created
+  (Settings → Actions → General), and optionally add a
+  `TFPS_TEMPLATE_SYNC_TOKEN` secret (fine-grained PAT with contents +
+  workflows + pull-requests + issues write, scoped to just the repos made
+  from this template — see `docs/guides/template-sync.md`) so syncs can
+  update `.github/workflows/**` and trigger CI on the PR. Without it,
+  workflow drift is still detected and reported — as a warning on the run
+  and in the PR body, and the tracking issue is left open when workflow
+  files are the only thing out of date — but you apply those files by
+  hand. Sync PRs created
   without the PAT show **no CI checks** (GitHub ignores events from the
   default token): close and reopen the PR to trigger them — required status
   checks stay pending until you do. Merging the PR always triggers CI on
