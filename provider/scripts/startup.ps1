@@ -45,25 +45,76 @@ if (-not $environment) { $environment = 'O365Default' }
 # ---------------------------------------------------------------------------
 # The provider bundles a PowerShell host, not a PowerShell module library. The
 # module has to be on the PSModulePath of the process running terraform.
+#
+# Only one MAJOR version is accepted. Major versions are where Microsoft
+# removes or reshapes cmdlets and parameters, which is how a resource breaks;
+# within a major, newer is fine. When a new major ships, the resources are
+# re-verified against it and this number is raised in the same release - see
+# "Module version" in REPO-NOTES.md for everything that moves with it.
+$exoMajor = 3
+$exoMinimum = "$exoMajor.0.0"
+$exoMaximum = "$exoMajor.*"
+$exoInstall = "Install-Module ExchangeOnlineManagement -Scope CurrentUser -MinimumVersion $exoMinimum -MaximumVersion $exoMajor.999.999"
+$exoPathHelp = (
+    "The provider hosts PowerShell in-process rather than launching pwsh, so the module must be on " +
+    "the PSModulePath that the terraform process itself sees. If it is installed somewhere else, set " +
+    "the provider's module_path attribute (or EXO_MODULE_PATH) to the directory containing it."
+)
 
 if ($modulePath) {
     $env:PSModulePath = $modulePath + [System.IO.Path]::PathSeparator + $env:PSModulePath
 }
 
-if (-not (Get-Command -Name 'Connect-ExchangeOnline' -ErrorAction Ignore)) {
+# Get-Module (without -ListAvailable) and the function: drive never trigger
+# command auto-loading. Get-Command would: it imports the HIGHEST installed
+# version, which is exactly the unpinned import this block exists to prevent.
+$loadedModule = Get-Module -Name 'ExchangeOnlineManagement'
+if ($loadedModule) {
+    if ($loadedModule.Version.Major -ne $exoMajor) {
+        throw (
+            "ExchangeOnlineManagement $($loadedModule.Version) is already loaded, but this provider supports " +
+            "only major version $exoMajor ($exoMaximum). Remove whatever imports it before the provider starts."
+        )
+    }
+}
+elseif (-not (Test-Path -LiteralPath 'function:Connect-ExchangeOnline')) {
+    # (A function already present is a unit-test stub; the real one only exists
+    # once the module is imported.)
     try {
-        Import-Module -Name 'ExchangeOnlineManagement' -MinimumVersion '3.0.0' -ErrorAction Stop | Out-Null
+        Import-Module -Name 'ExchangeOnlineManagement' -MinimumVersion $exoMinimum -MaximumVersion $exoMaximum -ErrorAction Stop | Out-Null
     }
     catch {
+        $loadError = $_.Exception.Message
+        $installed = @(
+            Get-Module -ListAvailable -Name 'ExchangeOnlineManagement' -ErrorAction Ignore |
+                ForEach-Object { $_.Version } | Sort-Object -Descending -Unique
+        )
+        $supported = @($installed | Where-Object { $_.Major -eq $exoMajor })
+
+        if ($supported.Count -gt 0) {
+            # A supported version is there and still failed: report the real
+            # failure rather than telling the operator to install what they have.
+            throw (
+                "ExchangeOnlineManagement $($supported[0]) is installed but could not be loaded: $loadError"
+            )
+        }
+        if ($installed.Count -gt 0) {
+            throw (
+                "This provider supports ExchangeOnlineManagement major version $exoMajor only ($exoMaximum), but " +
+                "the versions installed are: $($installed -join ', '). Major versions change cmdlets and " +
+                "parameters, so the provider will not run against one it has not been verified with.`n`n" +
+                "Install a supported version alongside the one you have (they coexist side by side):`n" +
+                "    $exoInstall`n`n" +
+                $exoPathHelp
+            )
+        }
         throw (
             "The exchangeonlinemanagement provider requires the ExchangeOnlineManagement PowerShell module " +
-            "(3.0.0 or later) to be installed on the machine running terraform, and it could not be loaded: " +
-            "$($_.Exception.Message)`n`n" +
+            "(major version $exoMajor, $exoMinimum or later) to be installed on the machine running terraform, " +
+            "and it could not be loaded: $loadError`n`n" +
             "Install it with:`n" +
-            "    Install-Module ExchangeOnlineManagement -Scope CurrentUser -MinimumVersion 3.0.0`n`n" +
-            "The provider hosts PowerShell in-process rather than launching pwsh, so the module must be on " +
-            "the PSModulePath that the terraform process itself sees. If it is installed somewhere else, set " +
-            "the provider's module_path attribute (or EXO_MODULE_PATH) to the directory containing it."
+            "    $exoInstall`n`n" +
+            $exoPathHelp
         )
     }
 }
@@ -74,6 +125,9 @@ if (-not $connectCommand) {
 }
 # $null when a unit test has stubbed the cmdlet with a plain function.
 $moduleVersion = if ($connectCommand.Module) { [string]$connectCommand.Module.Version } else { 'unknown' }
+# No need to log which copy was loaded: after this script runs the engine logs
+# every imported module with its version and path at INFO ("PowerShell
+# environment"), even when startup fails.
 
 # ---------------------------------------------------------------------------
 # 2. Pick the authentication mode.

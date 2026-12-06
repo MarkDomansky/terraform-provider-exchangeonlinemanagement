@@ -20,12 +20,18 @@ for every resource, so authentication happens once rather than per mailbox.
 > ### The ExchangeOnlineManagement module must already be installed
 >
 > The provider bundles a PowerShell runtime, **not** the Exchange module. You
-> need **ExchangeOnlineManagement 3.0.0 or later** installed on the machine
-> that runs `terraform`:
+> need **ExchangeOnlineManagement major version 3** (3.0.0 or later, below
+> 4.0) installed on the machine that runs `terraform`:
 >
 > ```powershell
-> Install-Module ExchangeOnlineManagement -Scope CurrentUser -MinimumVersion 3.0.0
+> Install-Module ExchangeOnlineManagement -Scope CurrentUser -MinimumVersion 3.0.0 -MaximumVersion 3.999.999
 > ```
+>
+> The provider accepts one major version only and loads the newest 3.x it
+> finds, even when a newer major is installed beside it. Microsoft's major
+> versions change cmdlets and parameters, so a new major is supported only
+> after the resources have been checked against it, in a provider release that
+> says so. See [Installing the PowerShell module](guides/installing-the-module#supported-versions).
 >
 > The provider hosts PowerShell in-process rather than launching `pwsh`, so the
 > module must be on the `PSModulePath` that the `terraform` process itself
@@ -40,26 +46,32 @@ You also need an Entra ID app registration with a certificate and the Exchange
 permissions to use it — see
 [Registering the Entra application](guides/app-registration).
 
+Once both are in place, check the whole chain with one read-only plan before
+writing real configuration: see
+[Verifying your setup](guides/installing-the-module#verifying-your-setup).
+
 ## Example Usage
 
 ```terraform
 terraform {
   required_providers {
-    # The provider name is long, so bind it to a short local name.
-    exo = {
+    # Keep this local name. Resource types are named by the provider
+    # (exchangeonlinemanagement_mailbox) and Terraform picks the provider from
+    # that prefix, so a shorter local name would match none of them.
+    exchangeonlinemanagement = {
       source  = "markdomansky/exchangeonlinemanagement"
       version = "~> 0.1"
     }
   }
 }
 
-provider "exo" {
+provider "exchangeonlinemanagement" {
   organization           = "contoso.onmicrosoft.com"
   app_id                 = "36ee4c6c-0812-40a2-b820-b22ebd02bce3"
   certificate_thumbprint = "83213AEAC56D61C97AEE5C1528F4AC5EBA7321C1"
 }
 
-resource "exo_mailbox" "sales" {
+resource "exchangeonlinemanagement_mailbox" "sales" {
   name         = "sales"
   type         = "shared"
   display_name = "Sales Team"
@@ -67,15 +79,15 @@ resource "exo_mailbox" "sales" {
 }
 
 # Turn off the legacy protocols on that mailbox.
-resource "exo_cas_mailbox" "sales" {
-  identity                            = exo_mailbox.sales.id
+resource "exchangeonlinemanagement_cas_mailbox" "sales" {
+  identity                            = exchangeonlinemanagement_mailbox.sales.id
   pop_enabled                         = false
   imap_enabled                        = false
   smtp_client_authentication_disabled = true
 }
 
 output "sales_address" {
-  value = exo_mailbox.sales.effective_primary_smtp_address
+  value = exchangeonlinemanagement_mailbox.sales.effective_primary_smtp_address
 }
 ```
 
@@ -89,7 +101,7 @@ worse.
 ### Certificate in the Windows certificate store
 
 ```terraform
-provider "exo" {
+provider "exchangeonlinemanagement" {
   organization           = "contoso.onmicrosoft.com"
   app_id                 = "36ee4c6c-0812-40a2-b820-b22ebd02bce3"
   certificate_thumbprint = "83213AEAC56D61C97AEE5C1528F4AC5EBA7321C1"
@@ -104,7 +116,7 @@ rather than letting the cmdlet fail obscurely.
 ### Certificate from a PFX file (all platforms)
 
 ```terraform
-provider "exo" {
+provider "exchangeonlinemanagement" {
   organization         = "contoso.onmicrosoft.com"
   app_id               = "36ee4c6c-0812-40a2-b820-b22ebd02bce3"
   certificate_path     = "/etc/terraform/exo.pfx"
@@ -141,7 +153,7 @@ variable, so credentials can stay out of your configuration entirely:
 
 ```terraform
 # Everything comes from the environment.
-provider "exo" {}
+provider "exchangeonlinemanagement" {}
 ```
 
 ## Schema
@@ -167,7 +179,8 @@ provider "exo" {}
   `O365Default` (the default), `O365GermanyCloud`, `O365China`,
   `O365USGovGCCHigh` or `O365USGovDoD`.
 - `module_path` (String) Directory prepended to `PSModulePath` before
-  `ExchangeOnlineManagement` is imported.
+  `ExchangeOnlineManagement` is imported. It has to contain a 3.x version; the
+  provider ignores other major versions wherever they are.
 - `command_names` (List of String) The subset of Exchange cmdlets to import.
   Narrowing it measurably speeds up provider startup, which runs on **every**
   plan, apply, refresh and destroy. This provider needs at least
@@ -175,7 +188,7 @@ provider "exo" {}
   `Get-CASMailbox` and `Set-CASMailbox`:
 
   ```terraform
-  provider "exo" {
+  provider "exchangeonlinemanagement" {
     command_names = [
       "Get-Mailbox", "New-Mailbox", "Set-Mailbox", "Remove-Mailbox",
       "Get-CASMailbox", "Set-CASMailbox",
@@ -212,7 +225,7 @@ alert on in CI:
 # check blocks require Terraform 1.5 or later.
 check "sales_pop_stays_off" {
   assert {
-    condition     = exo_cas_mailbox.sales.effective_pop_enabled == false
+    condition     = exchangeonlinemanagement_cas_mailbox.sales.effective_pop_enabled == false
     error_message = "POP3 was re-enabled on the sales mailbox outside Terraform."
   }
 }

@@ -66,22 +66,47 @@ Also:
 - Pester 5 does not allow a `BeforeEach` at the root of a file; each `Describe`
   calls the file's `Initialize-EXOTest`.
 - The `ExchangeOnlineManagement` module may well be installed on the test
-  machine, and `Get-Command` will auto-load it. The "module is not installed"
-  test therefore runs in a child `pwsh` with a scrubbed `PSModulePath`.
+  machine. The module-version tests ("startup.ps1 module version selection")
+  therefore run `startup.ps1` in a child `pwsh` with a scrubbed
+  `PSModulePath`, and offer fake module versions through `module_path`.
+- `startup.ps1` must never resolve `Connect-ExchangeOnline` with `Get-Command`
+  before its own `Import-Module`. `Get-Command` auto-loads the **highest**
+  installed version, which would bypass the major-version cap. It checks
+  `Get-Module` (no `-ListAvailable`) and `function:` instead, neither of which
+  auto-loads.
 
-## Module version: pin vs. floor
+## Module version: pin, floor and major
 
-Two different numbers, deliberately kept apart:
+Three different numbers, deliberately kept apart:
 
 | What | Where | Changed by |
 |---|---|---|
 | **Pin**: the `ExchangeOnlineManagement` version CI installs and tests against | `provider/modules.json` | The Dependency Updates workflow (`deps-update` PR, bundled with any engine bump) |
-| **Floor**: the oldest version the provider accepts at runtime (`3.0.0`) | `Import-Module -MinimumVersion` in `provider/scripts/startup.ps1`, its error message, and `docs/guides/installing-the-module.md` | Hand only |
+| **Major**: the one major version the provider accepts at runtime (`3`) | `$exoMajor` in `provider/scripts/startup.ps1` | Hand only |
+| **Floor**: the oldest version within that major (`3.0.0`) | `$exoMinimum` in `provider/scripts/startup.ps1` | Hand only |
+
+The major and floor also appear as literal text in `docs/index.md`,
+`docs/guides/installing-the-module.md` (prose, install commands, and the
+bootstrap example's `major_version` default), `README.md`,
+`provider/provider.tfps.json`'s description, `examples/basic/main.tf`,
+`tests/e2e/config/e2e.tests.config.template.psd1`, and the assertions in
+`provider/scripts/tests/lifecycle.Tests.ps1`. Change them all together.
 
 Raise the floor only when the provider truly needs a newer module, or when an
-older one is unsafe to run. Change all three places together, as a commit
-pushed onto the open `deps-update` PR so it ships in the same release. The
-workflow never force-pushes over hand-made commits.
+older one is unsafe to run. Change it as a commit pushed onto the open
+`deps-update` PR, so it ships in the same release. The workflow never
+force-pushes over hand-made commits.
+
+**A new major arrives through the same PR, and should fail there.** The
+workflow moves the pin to the newest gallery version whatever its major, so a
+4.0 release produces a `deps-update` PR pinning 4.x. CI has no tenant, so E2E
+skips and cannot catch it. The unit test "pins CI to a module version inside
+the supported major" (`lifecycle.Tests.ps1`) fails instead. Against a live
+tenant, startup would refuse 4.x as well. That failure is the review gate:
+check every resource's cmdlets and parameters against the new major, fix what
+moved, then raise `$exoMajor` and everything listed above in the same PR. It
+is a breaking change for practitioners, who must install the new major, so the
+commit needs a breaking-change footer.
 
 ## Local development
 

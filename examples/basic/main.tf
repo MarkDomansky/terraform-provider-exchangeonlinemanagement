@@ -2,7 +2,8 @@
 // a lookup of the result.
 //
 // Prerequisites (see docs/guides/):
-//   1. ExchangeOnlineManagement 3.0.0+ installed on this machine.
+//   1. ExchangeOnlineManagement 3.x (3.0.0 or later, below 4.0) installed on
+//      this machine.
 //   2. An Entra app registration with a certificate, the Exchange.ManageAsApp
 //      application permission (admin-consented), and an Exchange role.
 
@@ -12,8 +13,10 @@ terraform {
   required_version = ">= 1.5.0"
 
   required_providers {
-    // The provider name is long, so bind it to a short local name.
-    exo = {
+    // Keep this local name. Resource types are named by the provider
+    // (exchangeonlinemanagement_mailbox) and Terraform picks the provider from
+    // that prefix, so a shorter local name would match none of them.
+    exchangeonlinemanagement = {
       source  = "markdomansky/exchangeonlinemanagement"
       version = "~> 0.1"
     }
@@ -23,7 +26,7 @@ terraform {
 // Variables are declared in variables.tf. Copy terraform.tfvars.example to
 // terraform.tfvars to supply them, or export the EXO_* environment variables.
 
-provider "exo" {
+provider "exchangeonlinemanagement" {
   organization = var.organization
   app_id       = var.app_id
 
@@ -34,7 +37,7 @@ provider "exo" {
   # certificate_password   = var.certificate_password
 }
 
-resource "exo_mailbox" "sales" {
+resource "exchangeonlinemanagement_mailbox" "sales" {
   name         = var.mailbox_name
   type         = "shared"
   display_name = var.display_name
@@ -46,8 +49,8 @@ resource "exo_mailbox" "sales" {
 
 // Client access settings live on their own resource: Set-CASMailbox configures
 // a mailbox, it does not create one.
-resource "exo_cas_mailbox" "sales" {
-  identity = exo_mailbox.sales.id
+resource "exchangeonlinemanagement_cas_mailbox" "sales" {
+  identity = exchangeonlinemanagement_mailbox.sales.id
 
   pop_enabled                         = false
   imap_enabled                        = false
@@ -58,18 +61,18 @@ resource "exo_cas_mailbox" "sales" {
 }
 
 // Reads the mailbox back independently of the resource's own state.
-data "exo_mailbox" "sales" {
-  email_address = exo_mailbox.sales.effective_primary_smtp_address
+data "exchangeonlinemanagement_mailbox" "sales" {
+  email_address = exchangeonlinemanagement_mailbox.sales.effective_primary_smtp_address
 }
 
 output "primary_smtp_address" {
   // Exchange derives this when primary_smtp_address is not set, so read it
   // from the effective_ mirror rather than from the configuration attribute.
-  value = exo_mailbox.sales.effective_primary_smtp_address
+  value = exchangeonlinemanagement_mailbox.sales.effective_primary_smtp_address
 }
 
 output "object_id" {
-  value = data.exo_mailbox.sales.external_directory_object_id
+  value = data.exchangeonlinemanagement_mailbox.sales.external_directory_object_id
 }
 
 // The effective_ attributes are refreshed from the tenant, so they are what
@@ -77,8 +80,8 @@ output "object_id" {
 check "legacy_protocols_stay_off" {
   assert {
     condition = alltrue([
-      exo_cas_mailbox.sales.effective_pop_enabled == false,
-      exo_cas_mailbox.sales.effective_imap_enabled == false,
+      exchangeonlinemanagement_cas_mailbox.sales.effective_pop_enabled == false,
+      exchangeonlinemanagement_cas_mailbox.sales.effective_imap_enabled == false,
     ])
     error_message = "POP3 or IMAP4 was re-enabled on the sales mailbox outside Terraform."
   }

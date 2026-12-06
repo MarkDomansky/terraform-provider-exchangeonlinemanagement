@@ -17,7 +17,7 @@ but see [User mailboxes](#user-mailboxes) before reaching for it.
 ## Example Usage
 
 ```terraform
-resource "exo_mailbox" "sales" {
+resource "exchangeonlinemanagement_mailbox" "sales" {
   name         = "sales"
   type         = "shared"
   display_name = "Sales Team"
@@ -33,7 +33,7 @@ resource "exo_mailbox" "sales" {
   }
 }
 
-resource "exo_mailbox" "boardroom" {
+resource "exchangeonlinemanagement_mailbox" "boardroom" {
   name              = "boardroom"
   type              = "room"
   display_name      = "Boardroom (12 seats)"
@@ -47,7 +47,7 @@ resource "exo_mailbox" "boardroom" {
 above, and wins over them:
 
 ```terraform
-resource "exo_mailbox" "sales" {
+resource "exchangeonlinemanagement_mailbox" "sales" {
   name = "sales"
 
   additional_parameters = jsonencode({
@@ -142,7 +142,7 @@ they are where an out-of-band change becomes visible:
 ```terraform
 check "sales_display_name" {
   assert {
-    condition     = exo_mailbox.sales.effective_display_name == "Sales Team"
+    condition     = exchangeonlinemanagement_mailbox.sales.effective_display_name == "Sales Team"
     error_message = "The sales mailbox display name was changed outside Terraform."
   }
 }
@@ -180,7 +180,7 @@ Import by mailbox GUID, UPN, primary SMTP address or alias — anything
 `Get-Mailbox -Identity` accepts:
 
 ```shell
-terraform import exo_mailbox.sales sales@contoso.com
+terraform import exchangeonlinemanagement_mailbox.sales sales@contoso.com
 ```
 
 Two things to expect afterwards:

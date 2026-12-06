@@ -20,26 +20,26 @@ anything else; every other attribute is null when it is `false`.
 ## Example Usage
 
 ```terraform
-data "exo_mailbox" "sales" {
+data "exchangeonlinemanagement_mailbox" "sales" {
   email_address = "sales@contoso.com"
 }
 
 output "sales_object_id" {
-  value = data.exo_mailbox.sales.external_directory_object_id
+  value = data.exchangeonlinemanagement_mailbox.sales.external_directory_object_id
 }
 ```
 
 Guarding on `found`:
 
 ```terraform
-data "exo_mailbox" "maybe" {
+data "exchangeonlinemanagement_mailbox" "maybe" {
   user_principal_name = var.candidate_upn
 }
 
-resource "exo_cas_mailbox" "maybe" {
-  count = data.exo_mailbox.maybe.found ? 1 : 0
+resource "exchangeonlinemanagement_cas_mailbox" "maybe" {
+  count = data.exchangeonlinemanagement_mailbox.maybe.found ? 1 : 0
 
-  identity    = data.exo_mailbox.maybe.mailbox_guid
+  identity    = data.exchangeonlinemanagement_mailbox.maybe.mailbox_guid
   pop_enabled = false
 }
 ```
@@ -48,7 +48,7 @@ Reaching a property this data source does not model, via `mailbox_json`:
 
 ```terraform
 locals {
-  mailbox = jsondecode(data.exo_mailbox.sales.mailbox_json)
+  mailbox = jsondecode(data.exchangeonlinemanagement_mailbox.sales.mailbox_json)
 }
 
 output "office" {
@@ -60,7 +60,7 @@ Finding the GUID to import with:
 
 ```terraform
 output "import_command" {
-  value = "terraform import exo_mailbox.sales ${data.exo_mailbox.sales.mailbox_guid}"
+  value = "terraform import exchangeonlinemanagement_mailbox.sales ${data.exchangeonlinemanagement_mailbox.sales.mailbox_guid}"
 }
 ```
 
@@ -131,6 +131,6 @@ you care about:
 
 ```terraform
 locals {
-  office = try(jsondecode(data.exo_mailbox.sales.mailbox_json).Office, null)
+  office = try(jsondecode(data.exchangeonlinemanagement_mailbox.sales.mailbox_json).Office, null)
 }
 ```
