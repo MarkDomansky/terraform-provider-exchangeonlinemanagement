@@ -1,7 +1,7 @@
 {
   "$schema": "https://json.schemastore.org/tfpowershell-provider.json",
   "version": 1,
-  "description": "Manages Exchange Online recipients through the ExchangeOnlineManagement PowerShell module using certificate-based app-only authentication. The module must already be installed on the machine running Terraform.",
+  "description": "Manages Exchange Online recipients through the ExchangeOnlineManagement PowerShell module using certificate-based app-only authentication. The module (major version 3) must already be installed on the machine running Terraform.",
   "attributes": {
     "organization": {
       "type": "string",

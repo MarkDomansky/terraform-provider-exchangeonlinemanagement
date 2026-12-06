@@ -4,7 +4,8 @@
 # when Enabled is $false, so CI stays green without a tenant.
 #
 # Prerequisites (see docs/guides/):
-#   - ExchangeOnlineManagement 3.0.0+ installed on this machine
+#   - ExchangeOnlineManagement 3.x (3.0.0 or later, below 4.0) installed on
+#     this machine
 #   - an Entra app registration with a certificate, the Exchange.ManageAsApp
 #     application permission (admin-consented), and an Exchange role assignment
 #

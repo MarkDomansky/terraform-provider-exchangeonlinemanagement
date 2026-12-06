@@ -87,8 +87,11 @@ runtime (provider aliases give you multiple sidecars/sessions).
 
 ## Requirements
 
-- **Runtime** (practitioners): Terraform >= 1.0. Nothing else — the bundled
-  sidecar embeds PowerShell 7 and the .NET runtime.
+- **Runtime** (practitioners): Terraform >= 1.0, plus the
+  `ExchangeOnlineManagement` PowerShell module, **major version 3** (3.0.0 or
+  later, below 4.0), installed on the machine running `terraform`. The bundled
+  sidecar embeds PowerShell 7 and the .NET runtime, but not the Exchange
+  module — see [Installing the PowerShell module](docs/guides/installing-the-module.md).
 - **Building/testing** (you): Go >= 1.21, PowerShell 7+, Pester >= 5,
   Terraform (for E2E). No .NET SDK needed — sidecars are downloaded, not built.
 

@@ -212,28 +212,136 @@ Describe 'startup.ps1 configuration errors' {
             Should -Throw -ExpectedMessage '*does not exist*machine running the provider*'
     }
 
-    It 'tells the operator how to install the module when it is absent' {
-        # The module must genuinely be undiscoverable, and it may well be
-        # installed on the machine running these tests (in which case
-        # Get-Command auto-loads it). So run startup.ps1 in a child pwsh whose
-        # PSModulePath covers only PowerShell's own modules - the closest
-        # honest simulation of "the operator has not installed it yet".
-        $script = @"
+}
+
+Describe 'startup.ps1 module version selection' {
+    # These need the real module-loading machinery, with no stubs and no real
+    # ExchangeOnlineManagement in sight (it may well be installed on the machine
+    # running the tests). So each one runs startup.ps1 in a child pwsh whose
+    # PSModulePath covers only PowerShell's own modules, and offers fake module
+    # versions through module_path - which also proves module_path is honoured.
+    BeforeAll {
+        function New-FakeEXOModuleRoot {
+            # A module_path directory holding the given fake versions side by
+            # side, laid out the way Install-Module lays them out.
+            param([string[]]$Version = @(), [string[]]$Broken = @())
+
+            $root = Join-Path ([System.IO.Path]::GetTempPath()) ("exo-mods-" + [Guid]::NewGuid().ToString('n'))
+            foreach ($v in @($Version) + @($Broken)) {
+                $dir = Join-Path $root 'ExchangeOnlineManagement' $v
+                New-Item -ItemType Directory -Force -Path $dir | Out-Null
+                $body = if ($Broken -contains $v) {
+                    "throw 'simulated assembly load failure'"
+                }
+                else {
+                    'function Connect-ExchangeOnline { param([Parameter(ValueFromRemainingArguments)]$Rest) }'
+                }
+                Set-Content -LiteralPath (Join-Path $dir 'ExchangeOnlineManagement.psm1') -Value $body
+                New-ModuleManifest -Path (Join-Path $dir 'ExchangeOnlineManagement.psd1') -ModuleVersion $v `
+                    -RootModule 'ExchangeOnlineManagement.psm1' -FunctionsToExport 'Connect-ExchangeOnline'
+            }
+            return $root
+        }
+
+        function Invoke-IsolatedStartup {
+            # Prints either 'LOADED <version>' or the exception message.
+            param([string]$ModulePath)
+
+            $modulePathLine = if ($ModulePath) { "module_path = '$($ModulePath -replace "'", "''")'" } else { '' }
+            $script = @"
 `$env:PSModulePath = [System.IO.Path]::Combine(`$PSHOME, 'Modules')
 `$global:ProviderData = @{ Config = @{
     organization     = 'contoso.onmicrosoft.com'
     app_id           = '44444444-4444-4444-4444-444444444444'
     certificate_path = '$($script:CertPath -replace "'", "''")'
+    $modulePathLine
 } }
-try { . '$($script:StartupPath -replace "'", "''")' } catch { `$_.Exception.Message }
+try {
+    . '$($script:StartupPath -replace "'", "''")'
+    'LOADED ' + (Get-Module -Name ExchangeOnlineManagement).Version
+} catch { `$_.Exception.Message }
 "@
-        $output = & (Get-Process -Id $PID).Path -NoProfile -Command $script 2>&1 | Out-String
+            return (& (Get-Process -Id $PID).Path -NoProfile -NonInteractive -Command $script 2>&1 | Out-String)
+        }
+
+        $script:FakeRoots = [System.Collections.Generic.List[string]]::new()
+    }
+
+    AfterAll {
+        foreach ($root in $script:FakeRoots) {
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'pins CI to a module version inside the supported major' {
+        # The review gate for a new major. Dependency Updates moves the
+        # provider/modules.json pin to the newest gallery version whatever its
+        # major, and CI has no tenant so E2E skips - this test is what turns a
+        # 4.0 deps-update PR red until the resources are re-verified and
+        # $exoMajor is raised. See "Module version" in REPO-NOTES.md.
+        $startup = Get-Content -LiteralPath $script:StartupPath -Raw
+        # A plain -match, not Should -Match: Pester's assertion does not leave
+        # $Matches populated in this scope.
+        $startup -match '(?m)^\$exoMajor\s*=\s*(\d+)\s*$' | Should -BeTrue -Because 'startup.ps1 declares $exoMajor as a literal'
+        $supportedMajor = [int]$Matches[1]
+
+        $modulesPath = Join-Path $script:ScriptsDir '..' 'modules.json'
+        $pin = @((Get-Content -LiteralPath $modulesPath -Raw | ConvertFrom-Json).modules) |
+            Where-Object name -eq 'ExchangeOnlineManagement'
+        $pin | Should -Not -BeNullOrEmpty -Because 'provider/modules.json must pin ExchangeOnlineManagement for CI'
+
+        $pinnedMajor = [int](([string]$pin.version -split '[.-]')[0])
+        $pinnedMajor | Should -Be $supportedMajor -Because (
+            "provider/modules.json pins ExchangeOnlineManagement $($pin.version), but startup.ps1 supports " +
+            "major $supportedMajor only. Re-verify the resources against the new major before raising `$exoMajor"
+        )
+    }
+
+    It 'tells the operator how to install the module when it is absent' {
+        $output = Invoke-IsolatedStartup
 
         $output | Should -BeLike '*ExchangeOnlineManagement*'
-        $output | Should -BeLike '*Install-Module ExchangeOnlineManagement -Scope CurrentUser*'
+        # The install command must itself stay inside the supported major.
+        $output | Should -BeLike '*Install-Module ExchangeOnlineManagement -Scope CurrentUser -MinimumVersion 3.0.0 -MaximumVersion 3.999.999*'
         # The non-obvious part: the module has to be where the *provider
         # process* can see it, which is why module_path exists.
         $output | Should -BeLike '*module_path*'
+    }
+
+    It 'imports the newest supported version when a newer major is installed beside it' {
+        $root = New-FakeEXOModuleRoot -Version '3.2.0', '3.10.1', '4.0.0'
+        $script:FakeRoots.Add($root)
+
+        (Invoke-IsolatedStartup -ModulePath $root).Trim() | Should -Be 'LOADED 3.10.1'
+    }
+
+    It 'refuses an unsupported major and names what it found' {
+        # Never fall forward onto a major the resources were not verified with.
+        $root = New-FakeEXOModuleRoot -Version '4.0.0'
+        $script:FakeRoots.Add($root)
+
+        $output = Invoke-IsolatedStartup -ModulePath $root
+        $output | Should -BeLike '*major version 3 only*4.0.0*'
+        $output | Should -BeLike '*-MaximumVersion 3.999.999*'
+        $output | Should -Not -BeLike 'LOADED*'
+    }
+
+    It 'refuses a version below the supported major' {
+        $root = New-FakeEXOModuleRoot -Version '2.0.5'
+        $script:FakeRoots.Add($root)
+
+        Invoke-IsolatedStartup -ModulePath $root | Should -BeLike '*major version 3 only*2.0.5*'
+    }
+
+    It 'reports the real load failure when a supported version is installed but broken' {
+        # Telling the operator to install what they already have would send
+        # them in circles.
+        $root = New-FakeEXOModuleRoot -Broken '3.10.1'
+        $script:FakeRoots.Add($root)
+
+        $output = Invoke-IsolatedStartup -ModulePath $root
+        $output | Should -BeLike '*3.10.1 is installed but could not be loaded*simulated assembly load failure*'
+        $output | Should -Not -BeLike '*Install-Module*'
     }
 }
 

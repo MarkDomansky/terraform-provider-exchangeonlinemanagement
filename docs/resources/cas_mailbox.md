@@ -24,14 +24,14 @@ mailbox this resource does not own, which shapes its lifecycle:
 ## Example Usage
 
 ```terraform
-resource "exo_mailbox" "sales" {
+resource "exchangeonlinemanagement_mailbox" "sales" {
   name = "sales"
   type = "shared"
 }
 
 # Turn off the legacy protocols on that mailbox.
-resource "exo_cas_mailbox" "sales" {
-  identity = exo_mailbox.sales.id
+resource "exchangeonlinemanagement_cas_mailbox" "sales" {
+  identity = exchangeonlinemanagement_mailbox.sales.id
 
   pop_enabled                         = false
   imap_enabled                        = false
@@ -45,7 +45,7 @@ resource "exo_cas_mailbox" "sales" {
 Applied to a mailbox this configuration does not create:
 
 ```terraform
-resource "exo_cas_mailbox" "exec" {
+resource "exchangeonlinemanagement_cas_mailbox" "exec" {
   identity           = "exec@contoso.com"
   owa_mailbox_policy = "Contoso-Restricted"
 
@@ -145,8 +145,8 @@ makes them the right thing to assert on for security-relevant settings:
 check "sales_legacy_auth_stays_off" {
   assert {
     condition = alltrue([
-      exo_cas_mailbox.sales.effective_pop_enabled == false,
-      exo_cas_mailbox.sales.effective_imap_enabled == false,
+      exchangeonlinemanagement_cas_mailbox.sales.effective_pop_enabled == false,
+      exchangeonlinemanagement_cas_mailbox.sales.effective_imap_enabled == false,
     ])
     error_message = "A legacy protocol was re-enabled on the sales mailbox outside Terraform."
   }
@@ -198,7 +198,7 @@ it mattered. `revert_values` is the honest alternative.
 Import by mailbox GUID, UPN, primary SMTP address or alias:
 
 ```shell
-terraform import exo_cas_mailbox.sales sales@contoso.com
+terraform import exchangeonlinemanagement_cas_mailbox.sales sales@contoso.com
 ```
 
 As with the mailbox resource, importing populates only `id` — every

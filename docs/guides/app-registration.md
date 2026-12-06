@@ -150,7 +150,7 @@ propagated yet.
 ## 5. Configure the provider
 
 ```terraform
-provider "exo" {
+provider "exchangeonlinemanagement" {
   organization           = "contoso.onmicrosoft.com"
   app_id                 = "36ee4c6c-0812-40a2-b820-b22ebd02bce3"
   certificate_thumbprint = "83213AEAC56D61C97AEE5C1528F4AC5EBA7321C1"
@@ -160,7 +160,7 @@ provider "exo" {
 or, cross-platform:
 
 ```terraform
-provider "exo" {
+provider "exchangeonlinemanagement" {
   organization         = "contoso.onmicrosoft.com"
   app_id               = "36ee4c6c-0812-40a2-b820-b22ebd02bce3"
   certificate_path     = "/etc/terraform/exo.pfx"
